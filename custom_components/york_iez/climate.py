@@ -24,14 +24,14 @@ from .const import (
     DOMAIN,
     FAN_TO_WIND,
     HVAC_TO_MODE,
-    MODE_FLOOR_HEAT,
-    MODE_FLOOR_HEAT_REPORT,
     MODE_TO_HVAC,
+    REPORT_MODE_FAN_OR_FLOOR,
     TEMP_MAX,
     TEMP_MIN,
     TEMP_STEP,
     WIND_AUTO,
     WIND_TO_FAN,
+    set_mode_to_report,
 )
 from .coordinator import YorkIezCoordinator
 from .entity import indoor_device_info, indoor_meta
@@ -45,12 +45,10 @@ SUPPORT_FLAGS = (
     | ClimateEntityFeature.TURN_OFF
 )
 
-# 约克 IEZ 实际支持：制冷 1 / 制热 4 / 地暖 16。
-# auto(0)、dry(8)、fan_only(2) 来自厂商常量，未在本机型实测，
-# 若云端拒绝可在 App 侧看到报错（HA 会抛 HomeAssistantError）。
+# 约克 IEZ 实测支持（2026-12-21，App 与接口双向验证）：制冷 / 除湿（含净化）/
+# 送风 / 制热 / 地暖（地暖走 switch，这里归 heat）。没有 auto —— 上报码里从没出现过 0。
 HVAC_MODES = [
     HVACMode.OFF,
-    HVACMode.AUTO,
     HVACMode.COOL,
     HVACMode.HEAT,
     HVACMode.DRY,
@@ -140,6 +138,7 @@ class YorkIezClimate(ClimateEntity):
         return (
             real.onoff == want.onoff
             and real.mode == want.mode
+            and real.floor_heat == want.floor_heat
             and real.wind == want.wind
             and real.set_temp == want.set_temp
         )
@@ -162,11 +161,16 @@ class YorkIezClimate(ClimateEntity):
         st = self._effective
         if not st or not st.onoff:
             return HVACMode.OFF
-        if st.mode in (MODE_FLOOR_HEAT, MODE_FLOOR_HEAT_REPORT):
-            # 地暖在 HA 里也归到 heat，具体是地暖还是热泵由 switch 区分
+        # 上报码：1 制冷 / 2 除湿(含净化) / 3 送风或地暖 / 4 制热。
+        # 地暖不占独立码，只写在 Bit0/Bit1 上 → 上报 3 + 位 = 地暖，归 heat
+        # （具体是地暖还是热泵制热由 floor-heat 开关区分）。
+        if st.floor_heat and st.mode == REPORT_MODE_FAN_OR_FLOOR:
             return HVACMode.HEAT
+        code = MODE_TO_HVAC.get(st.mode)
+        if not code:
+            return HVACMode.COOL
         try:
-            return HVACMode(MODE_TO_HVAC.get(st.mode, HVACMode.COOL))
+            return HVACMode(code)
         except ValueError:
             return HVACMode.COOL
 
@@ -175,12 +179,8 @@ class YorkIezClimate(ClimateEntity):
         if hvac_mode == HVACMode.OFF:
             await self._send({"onoff": 0})
             return
-        if (
-            hvac_mode == HVACMode.HEAT
-            and st
-            and st.mode in (MODE_FLOOR_HEAT, MODE_FLOOR_HEAT_REPORT)
-        ):
-            # 已经在烧地暖：只开机，别把它切回热泵制热
+        if hvac_mode == HVACMode.HEAT and st and st.floor_heat:
+            # 已经在烧地暖（单独地暖 / 制热+地暖）：只开机，别把地暖切掉
             await self._send({"onoff": 1})
             return
         mode = HVAC_TO_MODE.get(str(hvac_mode))
@@ -291,10 +291,15 @@ class YorkIezClimate(ClimateEntity):
         # 乐观更新，避免 UI 回弹
         st = self._status
         patched = dict(st.raw) if st is not None else {}
+        # ctrl_json 里的 mode 是下发码，不能直接写进上报字段（两套码），
+        # 否则下发 16 会把乐观状态写成 iu29Mode=16，hvac_mode 认不出来。
+        r_mode, r_b0, r_b1 = set_mode_to_report(int(ctrl_json["mode"]))
         patched.update(
             {
                 "iu28Onoff": ctrl_json["onoff"],
-                "iu29Mode": ctrl_json["mode"],
+                "iu29Mode": r_mode,
+                "iu42Bit0": r_b0,
+                "iu42Bit1": r_b1,
                 "iu31Temp": ctrl_json["temp"],
                 "iu30Wind": ctrl_json["wind"],
             }

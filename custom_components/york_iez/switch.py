@@ -1,10 +1,11 @@
-"""Switch platform for York IEZ — 每台内机的「地暖模式」开关。
+"""Switch platform for York IEZ — 每台内机的「地暖」开关。
 
-约克 IEZ 的 mode=16 是地暖/热水模式，与普通制热（mode=4，热泵制热）
-是两套不同的物理系统，HA 的 climate 没有对应 HVACMode，故单独暴露成开关。
+地暖是叠加在模式之上的（实测：可地暖、制热+地暖、除湿+地暖），上报只体现在
+iu42Bit0/iu42Bit1 两个位上，HA 的 climate 没有对应 HVACMode，故单独暴露成开关。
+下发地暖 = ctrlJson.mode 16。
 
-ON  = 该内机处于地暖模式且开机
-OFF = 关机或非地暖模式
+ON  = 该内机开机且地暖位（Bit0、Bit1 成对）为 1
+OFF = 关机或地暖位为 0
 """
 
 from __future__ import annotations
@@ -78,7 +79,9 @@ class YorkIezFloorHeatSwitch(SwitchEntity):
     @property
     def is_on(self) -> bool:
         st = self._status
-        return bool(st and st.onoff and st.mode == MODE_FLOOR_HEAT)
+        # 地暖不看 mode（上报永远 2/3/4 里的一个），只看 iu42Bit0/Bit1：
+        # 实测地暖 = 位成对为 1；"送风" 上报 mode 同样 3 但位是 0。
+        return bool(st and st.onoff and st.floor_heat)
 
     @property
     def available(self) -> bool:

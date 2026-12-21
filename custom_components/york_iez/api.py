@@ -84,8 +84,20 @@ class IuStatus:
     t_in: int | None = None
     t_wi: int | None = None
     t_wo: int | None = None
+    bit0: int = 0
+    bit1: int = 0
     round_time: int = 0
     raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def floor_heat(self) -> bool:
+        """地暖是否在运行。
+
+        实测（2026-12-21）：地暖不占独立 mode 码 —— 上报永远是 iu29Mode=3（或
+        制热时 4、除湿时 2），地暖这件事只写在 iu42Bit0/iu42Bit1 上，两个位
+        成对为 1。单边为 1 只会出现在切换的瞬间（关机/过渡帧），不算开启。
+        """
+        return bool(self.bit0 and self.bit1)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> IuStatus:
@@ -104,6 +116,8 @@ class IuStatus:
             t_in=d.get("iu39Ti"),
             t_wi=d.get("iu44Twi"),
             t_wo=d.get("iu44Two"),
+            bit0=int(d.get("iu42Bit0") or 0),
+            bit1=int(d.get("iu42Bit1") or 0),
             round_time=int(d.get("roundTime") or 0),
             raw=d,
         )
@@ -189,9 +203,16 @@ class YorkIezApi:
 
         code = str(envelope.get("code", ""))
         if code != "200":
-            if code in ("204", "401", "403"):
-                raise YorkAuthError(str(envelope.get("message") or f"code {code}"))
-            raise YorkApiError(str(envelope.get("message") or f"code {code}"))
+            message = str(envelope.get("message") or f"code {code}")
+            # 单会话顶号：云端返回非标准码（如 4xx/业务码），但语义是
+            # 「账号已在别处登录 / 需重新登录」，必须当成鉴权失败，
+            # 否则 coordinator 捕获不到 YorkAuthError，HA 不会弹重新认证窗。
+            if code in ("204", "401", "403") or any(
+                frag in message
+                for frag in ("已在其他地方登录", "请重新登录", "已在其他设备登录")
+            ):
+                raise YorkAuthError(message)
+            raise YorkApiError(message)
         return envelope
 
     async def _authed(
@@ -273,7 +294,7 @@ class YorkIezApi:
                         "refreshToken": self.auth.refresh_token,
                     },
                 )
-            except (YorkLoginError, YorkApiError) as err:
+            except (YorkAuthError, YorkLoginError, YorkApiError) as err:
                 _LOGGER.debug("York IEZ: refresh failed (%s), falling back", err)
         if not self._password:
             raise YorkAuthError("no password configured")
