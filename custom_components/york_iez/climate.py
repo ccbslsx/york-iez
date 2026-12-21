@@ -23,7 +23,6 @@ from .api import IuStatus
 from .const import (
     DOMAIN,
     FAN_TO_WIND,
-    HVAC_TO_MODE,
     MODE_TO_HVAC,
     REPORT_MODE_FAN_OR_FLOOR,
     TEMP_MAX,
@@ -31,6 +30,7 @@ from .const import (
     TEMP_STEP,
     WIND_AUTO,
     WIND_TO_FAN,
+    hvac_to_set_mode,
     set_mode_to_report,
 )
 from .coordinator import YorkIezCoordinator
@@ -179,14 +179,12 @@ class YorkIezClimate(ClimateEntity):
         if hvac_mode == HVACMode.OFF:
             await self._send({"onoff": 0})
             return
-        if hvac_mode == HVACMode.HEAT and st and st.floor_heat:
-            # 已经在烧地暖（单独地暖 / 制热+地暖）：只开机，别把地暖切掉
-            await self._send({"onoff": 1})
-            return
-        mode = HVAC_TO_MODE.get(str(hvac_mode))
-        if mode is None:
+        if hvac_mode not in HVAC_MODES:
             _LOGGER.warning("York IEZ: 不支持的模式 %s", hvac_mode)
             return
+        # 地暖开着时保留叠加组合：制热→18(制热+地暖)、除湿→17、送风→16；
+        # 制冷一律退出地暖（云端没有「制冷+地暖」这个状态）。
+        mode = hvac_to_set_mode(str(hvac_mode), bool(st and st.floor_heat))
         await self._send({"onoff": 1, "mode": mode})
 
     # ------------------------------------------------------------- 温度

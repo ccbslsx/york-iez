@@ -19,7 +19,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import IuStatus
-from .const import DOMAIN, MODE_FLOOR_HEAT
+from .const import (
+    DOMAIN,
+    REPORT_MODE_FAN_OR_FLOOR,
+    floor_off_set_mode,
+    floor_on_set_mode,
+)
 from .coordinator import YorkIezCoordinator
 from .entity import indoor_device_info
 
@@ -97,9 +102,21 @@ class YorkIezFloorHeatSwitch(SwitchEntity):
             raise
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        # 开机 + 切到地暖模式；温度/风量由 coordinator 用当前值补全
-        await self._send({"onoff": 1, "mode": MODE_FLOOR_HEAT})
+        # 开机 + 在当前模式上叠加地暖（制热→18、除湿→17、其余→16）；
+        # 温度/风量由 coordinator 用当前值补全
+        st = self._status
+        await self._send(
+            {
+                "onoff": 1,
+                "mode": floor_on_set_mode(st.mode if st else REPORT_MODE_FAN_OR_FLOOR),
+            }
+        )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        # 退地暖 = 关机（不擅自改成制冷/制热）
-        await self._send({"onoff": 0})
+        # 只退地暖、保留原模式（18→4、17→2）；单独地暖没有别的模式可留 → 关机
+        st = self._status
+        mode = floor_off_set_mode(st.mode if st else 0)
+        if mode is None:
+            await self._send({"onoff": 0})
+            return
+        await self._send({"onoff": 1, "mode": mode})

@@ -25,7 +25,16 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import YorkApiError, YorkCommandError
-from .const import DOMAIN, MODE_COOL, MODE_FLOOR_HEAT, MODE_HEAT
+from .const import (
+    DOMAIN,
+    MODE_COOL,
+    MODE_DRY,
+    MODE_DRY_FLOOR_HEAT,
+    MODE_FAN,
+    MODE_FLOOR_HEAT,
+    MODE_HEAT,
+    MODE_HEAT_FLOOR_HEAT,
+)
 from .coordinator import YorkIezCoordinator
 from .entity import gateway_device_info
 
@@ -35,7 +44,11 @@ _LOGGER = logging.getLogger(__name__)
 _MODE_ICONS = {
     MODE_COOL: "mdi:snowflake",
     MODE_HEAT: "mdi:fire",
+    MODE_DRY: "mdi:water-percent",
+    MODE_FAN: "mdi:fan",
     MODE_FLOOR_HEAT: "mdi:heating-coil",
+    MODE_DRY_FLOOR_HEAT: "mdi:heating-coil",
+    MODE_HEAT_FLOOR_HEAT: "mdi:heating-coil",
 }
 
 
