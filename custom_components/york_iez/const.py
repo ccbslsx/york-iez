@@ -156,6 +156,31 @@ def set_mode_to_report(set_mode: int) -> tuple[int, int, int]:
         MODE_HEAT_FLOOR_HEAT: (REPORT_MODE_HEAT, 1, 1),
     }.get(set_mode, (REPORT_MODE_COOL, 0, 0))
 
+# ---------------------------------------------------------------- 预设：地暖叠加组合
+# HA 的 HVACMode 是固定枚举（off/cool/heat/dry/fan_only），塞不进
+# 「地暖 / 地暖+制热 / 地暖+除湿」这三档，所以它们走 climate 的 preset_mode
+# （HA 前端和第三方空调卡片都会把 preset_modes 渲染成一排按钮）。
+# 每台内机的地暖开关（switch）保留不变，两条路下发的是同一组码。
+PRESET_FLOOR = "地暖"
+PRESET_HEAT_FLOOR = "地暖+制热"
+PRESET_DRY_FLOOR = "地暖+除湿"
+
+PRESET_MODES = [PRESET_FLOOR, PRESET_HEAT_FLOOR, PRESET_DRY_FLOOR]
+
+# 选预设 → 下发码（都是带 Bit0/Bit1 的叠加码）
+PRESET_TO_SET_MODE = {
+    PRESET_FLOOR: MODE_FLOOR_HEAT,
+    PRESET_HEAT_FLOOR: MODE_HEAT_FLOOR_HEAT,
+    PRESET_DRY_FLOOR: MODE_DRY_FLOOR_HEAT,
+}
+
+# 上报码 → 当前预设（只在 iu42Bit0/Bit1 成对为 1 时才成立）
+PRESET_FROM_REPORT_MODE = {
+    REPORT_MODE_FAN_OR_FLOOR: PRESET_FLOOR,
+    REPORT_MODE_HEAT: PRESET_HEAT_FLOOR,
+    REPORT_MODE_DRY: PRESET_DRY_FLOOR,
+}
+
 # 风量编码
 WIND_AUTO = 0
 WIND_LOW = 1

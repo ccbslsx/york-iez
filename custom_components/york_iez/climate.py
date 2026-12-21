@@ -24,6 +24,9 @@ from .const import (
     DOMAIN,
     FAN_TO_WIND,
     MODE_TO_HVAC,
+    PRESET_FROM_REPORT_MODE,
+    PRESET_MODES,
+    PRESET_TO_SET_MODE,
     REPORT_MODE_FAN_OR_FLOOR,
     TEMP_MAX,
     TEMP_MIN,
@@ -41,6 +44,7 @@ _LOGGER = logging.getLogger(__name__)
 SUPPORT_FLAGS = (
     ClimateEntityFeature.TARGET_TEMPERATURE
     | ClimateEntityFeature.FAN_MODE
+    | ClimateEntityFeature.PRESET_MODE
     | ClimateEntityFeature.TURN_ON
     | ClimateEntityFeature.TURN_OFF
 )
@@ -56,6 +60,10 @@ HVAC_MODES = [
 ]
 
 FAN_MODES = [FAN_AUTO, FAN_LOW, FAN_MEDIUM, FAN_HIGH]
+
+# 地暖的三档组合（地暖 / 地暖+制热 / 地暖+除湿）走 preset_mode（见 const.py）。
+# HA 的 HVACMode 是固定枚举，加不进这些组合；前端和卡片会把
+# preset_modes 画成一排按钮。
 
 # 下发后云端大约 1~2 个轮询周期才回读到新值。这段时间内若把乐观值丢掉，
 # UI 会先跳到新值再弹回旧值。给一个宽限窗口，直到云端确认或超时。
@@ -91,6 +99,7 @@ class YorkIezClimate(ClimateEntity):
     _attr_supported_features = SUPPORT_FLAGS
     _attr_hvac_modes = HVAC_MODES
     _attr_fan_modes = FAN_MODES
+    _attr_preset_modes = PRESET_MODES
     _attr_min_temp = TEMP_MIN
     _attr_max_temp = TEMP_MAX
     _attr_target_temperature_step = TEMP_STEP
@@ -185,6 +194,24 @@ class YorkIezClimate(ClimateEntity):
         # 地暖开着时保留叠加组合：制热→18(制热+地暖)、除湿→17、送风→16；
         # 制冷一律退出地暖（云端没有「制冷+地暖」这个状态）。
         mode = hvac_to_set_mode(str(hvac_mode), bool(st and st.floor_heat))
+        await self._send({"onoff": 1, "mode": mode})
+
+    # --------------------------------------------------- 预设（地暖叠加组合）
+
+    @property
+    def preset_mode(self) -> str | None:
+        """当前处于哪一档地暖组合；没开地暖（或关机）返回 None。"""
+        st = self._effective
+        if not st or not st.onoff or not st.floor_heat:
+            return None
+        return PRESET_FROM_REPORT_MODE.get(st.mode)
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """选地暖组合：地暖 16 / 地暖+制热 18 / 地暖+除湿 17（顺带开机）。"""
+        mode = PRESET_TO_SET_MODE.get(str(preset_mode))
+        if mode is None:
+            _LOGGER.warning("York IEZ: 不支持的预设 %s", preset_mode)
+            return
         await self._send({"onoff": 1, "mode": mode})
 
     # ------------------------------------------------------------- 温度
